@@ -1,0 +1,146 @@
+% ============================================================
+\section{Headless Library API --- Conventions}\label{sec:api-conventions}
+% ============================================================
+
+This section and Sections~\ref{sec:api-core}--\ref{sec:api-io} specify the complete
+public C ABI of \texttt{imgcore}, satisfying \designdoc{} Section~4's requirement for a
+thin, stable, versioned C interface plus its Section~4 amendment (error handling and
+threading contract).
+
+\subsection{Header organization}
+The public API is split across headers under \texttt{imgcore/include/}: \texttt{core.h},
+\texttt{document.h}, \texttt{layer.h}, \texttt{image.h}, \texttt{color.h},
+\texttt{selection.h}, \texttt{brush.h}, \texttt{text.h}, \texttt{vector.h}, \texttt{io.h},
+\texttt{history.h}, \texttt{plugin.h}, \texttt{metadata.h}. All are aggregated by
+\texttt{imgcore.h}.
+
+\subsection{Result codes} \label{sec:result-codes}
+\begin{reqbox}
+\reqid{API}{001} Every public function that can fail MUST return \texttt{img\_result\_t}.
+Functions that produce a value MUST do so via an out-parameter, never via return value,
+so the return channel is reserved exclusively for the result code.
+\end{reqbox}
+
+\begin{lstlisting}
+typedef enum img_result {
+  IMG_OK                    = 0,
+  IMG_ERR_INVALID_ARGUMENT  = -1,
+  IMG_ERR_OUT_OF_MEMORY     = -2,
+  IMG_ERR_IO                = -3,
+  IMG_ERR_UNSUPPORTED_FORMAT= -4,
+  IMG_ERR_CORRUPT_DATA      = -5,
+  IMG_ERR_NOT_FOUND         = -6,
+  IMG_ERR_VERSION_MISMATCH  = -7,
+  IMG_ERR_SANDBOX_FAILURE   = -8,
+  IMG_ERR_CANCELLED         = -9,
+  IMG_ERR_TIMEOUT           = -10,
+  IMG_ERR_INTERNAL          = -99
+} img_result_t;
+\end{lstlisting}
+
+\begin{reqbox}
+\reqid{API}{002} C++ exceptions MUST NOT cross the C ABI. Every exported function body
+MUST catch all exceptions internally and translate them to the nearest
+\texttt{img\_result\_t}, recording detail via the last-error mechanism
+(Section~\ref{sec:last-error}).
+\end{reqbox}
+
+\subsection{Last-error retrieval} \label{sec:last-error}
+\begin{lstlisting}
+// Thread-local. Valid until the next imgcore call on the same thread.
+IMG_API img_result_t img_last_error(char* buf, size_t buf_size, size_t* out_len);
+IMG_API img_result_t img_last_error_code(img_result_t* out_code);
+\end{lstlisting}
+
+\subsection{Handles}
+\begin{reqbox}
+\reqid{API}{003} All handle types MUST be opaque pointers to incomplete structs (e.g.\
+\texttt{typedef struct img\_document img\_document\_t;}). Callers MUST NOT inspect
+handle memory layout. Every handle-producing function has a matching
+\texttt{\_release} function; handles MUST be released exactly once.
+\end{reqbox}
+
+\begin{lstlisting}
+typedef struct img_context   img_context_t;    // one per open document
+typedef struct img_document  img_document_t;
+typedef struct img_layer     img_layer_t;
+typedef struct img_image     img_image_t;       // tiled pixel buffer
+typedef struct img_mask      img_mask_t;
+typedef struct img_path      img_path_t;
+typedef struct img_color_profile img_color_profile_t;
+typedef struct img_history    img_history_t;
+typedef struct img_future     img_future_t;      // async operation handle
+typedef struct img_plugin_host img_plugin_host_t;
+\end{lstlisting}
+
+\subsection{Versioning} \label{sec:abi-versioning}
+\begin{reqbox}
+\reqid{API}{004} The ABI exposes a runtime version query. Header and runtime major
+versions MUST match; a mismatch MUST cause \texttt{img\_init} to fail with
+\texttt{IMG\_ERR\_VERSION\_MISMATCH} rather than proceeding with undefined behavior.
+\end{reqbox}
+\begin{lstlisting}
+#define IMG_ABI_VERSION_MAJOR 1
+#define IMG_ABI_VERSION_MINOR 0
+
+IMG_API void img_abi_version(int* major, int* minor);
+\end{lstlisting}
+Semantic versioning applies to the ABI: a MAJOR bump MAY break binary compatibility; a
+MINOR bump MUST be additive-only (new functions/enum values appended, never removed or
+renumbered); struct extension follows Section~\ref{sec:struct-extension}.
+
+\subsection{Struct extension pattern} \label{sec:struct-extension}
+\begin{reqbox}
+\reqid{API}{005} Any struct passed by value or by pointer across the ABI that may grow
+in a future MINOR version MUST begin with a \texttt{size\_t struct\_size} field, set by
+the caller to \texttt{sizeof(...)} of the struct version it was compiled against. Callee
+code MUST check \texttt{struct\_size} before reading fields added after a given version.
+\end{reqbox}
+\begin{lstlisting}
+typedef struct img_open_options {
+  size_t struct_size;      // = sizeof(img_open_options_t)
+  bool   read_only;
+  bool   sandbox_untrusted_decoders;   // default true; see Section 7
+  const char* color_intent;            // "relative", "perceptual", ...
+} img_open_options_t;
+\end{lstlisting}
+
+\subsection{Strings and buffers}
+UTF-8 byte strings, NUL-terminated where the parameter name ends in \texttt{\_str}; a
+length-prefixed non-NUL-terminated form is used where embedded NULs are possible (e.g.\
+metadata values), with an explicit \texttt{\_len} parameter. Callee-allocated output
+buffers use the two-call pattern: call once with \texttt{buf=NULL} to obtain the required
+size, then again with a caller-allocated buffer.
+
+\subsection{Asynchronous operations} \label{sec:futures}
+\begin{reqbox}
+\reqid{API}{006} Any operation that may take more than approximately 16~ms (one frame at
+60~Hz) MUST be exposed in asynchronous form returning an \texttt{img\_future\_t}, in
+addition to (or instead of) a blocking form. The UI thread MUST NOT call blocking forms
+of such operations (\designdoc{} \S14).
+\end{reqbox}
+\begin{lstlisting}
+typedef void (*img_progress_cb)(float fraction_done, void* user_data);
+typedef void (*img_complete_cb)(img_result_t result, void* user_data);
+
+IMG_API img_result_t img_future_cancel(img_future_t* future);
+IMG_API img_result_t img_future_wait(img_future_t* future, uint32_t timeout_ms);
+IMG_API img_result_t img_future_poll(img_future_t* future, bool* out_done);
+IMG_API void         img_future_release(img_future_t* future);
+\end{lstlisting}
+
+\subsection{Threading contract} \label{sec:threading-contract}
+\begin{reqbox}
+\reqid{API}{007} Calls against a single \texttt{img\_context\_t} MUST be externally
+serialized by the caller. Calls against distinct contexts MAY be made concurrently from
+different threads. Callback functions (\texttt{img\_progress\_cb},
+\texttt{img\_complete\_cb}, plugin hooks) MUST NOT re-enter the engine except through
+functions explicitly documented as reentrant-safe; violating this is undefined behavior.
+\end{reqbox}
+
+\subsection{Memory ownership}
+Every function that returns a pointer to caller-owned memory documents the matching
+\texttt{\_free}/\texttt{\_release} function in its own signature block. \texttt{imgcore}
+never assumes ownership of caller-supplied buffers unless the function name contains
+\texttt{\_take} (a small number of zero-copy ingestion functions in
+Section~\ref{sec:api-image}).

@@ -1,0 +1,152 @@
+% ============================================================
+\section{Headless Library API --- Core, Document \& Layer}\label{sec:api-core}
+% ============================================================
+
+\subsection{Engine lifecycle}
+\begin{lstlisting}
+IMG_API img_result_t img_init(const img_init_options_t* options);
+IMG_API void         img_shutdown(void);
+
+typedef struct img_init_options {
+  size_t struct_size;
+  const char* scratch_dir;         // mmap scratch store location, Section 8
+  size_t      memory_budget_bytes; // tile cache budget, design-doc Sec.9
+  bool        enable_gpu;          // false forces CPU fallback path
+  int         worker_thread_count; // 0 = auto-detect
+} img_init_options_t;
+\end{lstlisting}
+
+\subsection{Context} \label{sec:api-context}
+\begin{specbox}[title=Semantics]
+A context owns one open document, its tile cache, its history, and its task-scheduler
+binding. \reqid{API}{008}: contexts MUST NOT share documents; transferring a document
+between contexts MUST go through explicit export/import (Section~\ref{sec:formats}).
+\end{specbox}
+\begin{lstlisting}
+IMG_API img_result_t img_context_create(img_context_t** out_ctx);
+IMG_API void         img_context_release(img_context_t* ctx);
+
+IMG_API img_result_t img_context_set_progress_cb(img_context_t* ctx,
+                                                  img_progress_cb cb, void* user_data);
+IMG_API img_result_t img_context_memory_stats(img_context_t* ctx,
+                                               img_memory_stats_t* out_stats);
+\end{lstlisting}
+
+\subsection{Document} \label{sec:api-document}
+\begin{lstlisting}
+IMG_API img_result_t img_document_create(img_context_t* ctx,
+                                          uint32_t width, uint32_t height,
+                                          img_color_profile_t* profile,
+                                          img_document_t** out_doc);
+IMG_API img_result_t img_document_open(img_context_t* ctx, const char* path,
+                                        const img_open_options_t* options,
+                                        img_document_t** out_doc);
+IMG_API img_result_t img_document_open_async(img_context_t* ctx, const char* path,
+                                              const img_open_options_t* options,
+                                              img_complete_cb cb, void* user_data,
+                                              img_future_t** out_future);
+IMG_API img_result_t img_document_save(img_document_t* doc, const char* path,
+                                        const img_save_options_t* options);
+IMG_API img_result_t img_document_save_async(img_document_t* doc, const char* path,
+                                              const img_save_options_t* options,
+                                              img_complete_cb cb, void* user_data,
+                                              img_future_t** out_future);
+IMG_API void         img_document_release(img_document_t* doc);
+
+IMG_API img_result_t img_document_get_size(img_document_t* doc,
+                                            uint32_t* out_w, uint32_t* out_h);
+IMG_API img_result_t img_document_resize_canvas(img_document_t* doc,
+                                                 uint32_t w, uint32_t h,
+                                                 int32_t anchor_x, int32_t anchor_y);
+IMG_API img_result_t img_document_resample(img_document_t* doc,
+                                            uint32_t w, uint32_t h,
+                                            img_resample_filter_t filter);
+IMG_API img_result_t img_document_get_color_profile(img_document_t* doc,
+                                                      img_color_profile_t** out_profile);
+IMG_API img_result_t img_document_set_color_profile(img_document_t* doc,
+                                                      img_color_profile_t* profile,
+                                                      bool convert_pixels);
+
+IMG_API img_result_t img_document_flatten(img_document_t* doc, img_image_t** out_image);
+IMG_API img_result_t img_document_get_composite(img_document_t* doc,
+                                                 const img_rect_t* region,
+                                                 img_image_t** out_image);
+\end{lstlisting}
+
+\begin{reqbox}
+\reqid{API}{009} \texttt{img\_document\_get\_composite} MUST return the current DAG
+evaluation result for \texttt{region} without blocking the calling thread for more than
+one scheduler tick when the result is already cached; a cold composite MUST be requested
+via the async form.
+\end{reqbox}
+
+\subsection{Layer} \label{sec:api-layer}
+\begin{specbox}[title=Semantics]
+Layers form the user-facing stack over the internal DAG (\designdoc{} \S7). Every layer
+mutation call enqueues a command in the history (Section~\ref{sec:api-history}) unless
+explicitly marked \texttt{\_no\_history}.
+\end{specbox}
+\begin{lstlisting}
+typedef enum img_layer_kind {
+  IMG_LAYER_RASTER, IMG_LAYER_ADJUSTMENT, IMG_LAYER_TEXT,
+  IMG_LAYER_VECTOR, IMG_LAYER_GROUP, IMG_LAYER_SMART_OBJECT
+} img_layer_kind_t;
+
+typedef enum img_blend_mode {
+  IMG_BLEND_NORMAL, IMG_BLEND_MULTIPLY, IMG_BLEND_SCREEN, IMG_BLEND_OVERLAY,
+  IMG_BLEND_DARKEN, IMG_BLEND_LIGHTEN, IMG_BLEND_COLOR_DODGE, IMG_BLEND_COLOR_BURN,
+  IMG_BLEND_HARD_LIGHT, IMG_BLEND_SOFT_LIGHT, IMG_BLEND_DIFFERENCE, IMG_BLEND_EXCLUSION,
+  IMG_BLEND_HUE, IMG_BLEND_SATURATION, IMG_BLEND_COLOR, IMG_BLEND_LUMINOSITY
+} img_blend_mode_t;
+
+IMG_API img_result_t img_layer_create(img_document_t* doc, img_layer_kind_t kind,
+                                       const char* name, img_layer_t** out_layer);
+IMG_API img_result_t img_layer_delete(img_layer_t* layer);
+IMG_API img_result_t img_layer_duplicate(img_layer_t* layer, img_layer_t** out_copy);
+
+IMG_API img_result_t img_layer_set_visible(img_layer_t* layer, bool visible);
+IMG_API img_result_t img_layer_set_opacity(img_layer_t* layer, float opacity_0_1);
+IMG_API img_result_t img_layer_set_blend_mode(img_layer_t* layer, img_blend_mode_t mode);
+IMG_API img_result_t img_layer_set_locked(img_layer_t* layer, bool locked);
+IMG_API img_result_t img_layer_reorder(img_layer_t* layer, int32_t new_index);
+IMG_API img_result_t img_layer_reparent(img_layer_t* layer, img_layer_t* new_group);
+
+IMG_API img_result_t img_layer_set_mask(img_layer_t* layer, img_mask_t* mask);
+IMG_API img_result_t img_layer_get_mask(img_layer_t* layer, img_mask_t** out_mask);
+IMG_API img_result_t img_layer_clear_mask(img_layer_t* layer);
+
+IMG_API img_result_t img_layer_get_image(img_layer_t* layer, img_image_t** out_image);
+IMG_API img_result_t img_layer_set_image_region(img_layer_t* layer,
+                                                 const img_rect_t* region,
+                                                 const img_image_t* src);
+
+IMG_API img_result_t img_layer_list_children(img_document_t* doc, img_layer_t* group,
+                                              img_layer_t** out_array,
+                                              size_t array_capacity, size_t* out_count);
+\end{lstlisting}
+
+\subsubsection{Adjustment layers}
+\begin{lstlisting}
+typedef enum img_adjustment_type {
+  IMG_ADJ_CURVES, IMG_ADJ_LEVELS, IMG_ADJ_HUE_SATURATION, IMG_ADJ_COLOR_BALANCE,
+  IMG_ADJ_EXPOSURE, IMG_ADJ_BLACK_WHITE, IMG_ADJ_CHANNEL_MIXER, IMG_ADJ_SELECTIVE_COLOR
+} img_adjustment_type_t;
+
+IMG_API img_result_t img_adjustment_layer_configure(img_layer_t* layer,
+                                                     img_adjustment_type_t type,
+                                                     const void* params,
+                                                     size_t params_size);
+\end{lstlisting}
+Parameter structs for each \texttt{img\_adjustment\_type\_t} are defined in
+\texttt{adjustments.h} and follow the struct-extension pattern
+(Section~\ref{sec:struct-extension}); e.g.\ \texttt{img\_curves\_params\_t} carries one
+control-point array per channel.
+
+\subsection{Smart objects}
+\begin{lstlisting}
+IMG_API img_result_t img_smart_object_create_from_document(img_layer_t* placeholder_layer,
+                                                             img_document_t* embedded_doc);
+IMG_API img_result_t img_smart_object_edit(img_layer_t* layer,
+                                            img_document_t** out_embedded_doc);
+IMG_API img_result_t img_smart_object_commit(img_layer_t* layer);
+\end{lstlisting}

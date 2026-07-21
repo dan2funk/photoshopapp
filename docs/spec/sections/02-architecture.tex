@@ -1,0 +1,94 @@
+% ============================================================
+\section{System Architecture}\label{sec:architecture}
+% ============================================================
+
+\subsection{Component overview}
+
+The system decomposes into the headless engine (\texttt{imgcore}), an out-of-process
+sandbox host used for untrusted decoders and plugins, the Qt reference GUI
+(\texttt{imgstudio}), and a Python binding (\texttt{imgcore-py}) generated over the same
+C ABI. This follows \designdoc{} Section~4 (library--GUI boundary).
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=4pt, minimum width=3.1cm, minimum height=1.1cm,
+              align=center, font=\footnotesize, fill=decbg, draw=dec, thick},
+  sbox/.style={draw, rounded corners=4pt, minimum width=2.6cm, minimum height=0.9cm,
+              align=center, font=\scriptsize, fill=reqbg, draw=req, thick},
+  arr/.style={-{Latex[length=2mm]}, thick}
+]
+  \newcommand{\lbl}[1]{{\itshape\scriptsize #1}}
+  \node[box] (gui) at (0,4) {imgstudio\\\lbl{Qt6 GUI}};
+  \node[box] (py)  at (4.4,4) {imgcore-py\\\lbl{Python binding}};
+  \node[box, minimum width=8cm] (abi) at (2.2,2.3) {imgcore C ABI\\\lbl{stable, versioned}};
+  \node[box, minimum width=8cm, minimum height=1.6cm] (core) at (2.2,0.2)
+    {imgcore engine (C++)\\\lbl{DAG evaluator, tile store, color mgmt,}\\\lbl{brush/text/vector, task scheduler, RHI}};
+  \node[sbox] (sandbox) at (2.2,-1.6) {sandbox host\\\lbl{untrusted decoders, plugins}};
+
+  \draw[arr] (gui) -- (abi);
+  \draw[arr] (py) -- (abi);
+  \draw[arr] (abi) -- (core);
+  \draw[arr] (core) -- (sandbox);
+  \draw[arr, dashed] (sandbox) to[bend right=18] node[right, font=\scriptsize] {shared memory} (core);
+\end{tikzpicture}
+\end{center}
+
+\subsection{imgcore internal modules}
+\label{sec:modules}
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Document/Graph} --- layer stack presentation over the internal DAG
+  (\designdoc{} \S7).
+  \item \textbf{Tile Store} --- tiled float image buffers, LRU cache, mmap out-of-core
+  paging (\designdoc{} \S5, \S9).
+  \item \textbf{Color Engine} --- LittleCMS/ICC, linear wide-gamut working space, optional
+  OCIO (\designdoc{} \S6).
+  \item \textbf{Task Scheduler} --- work-stealing task graph; owns all internal
+  parallelism (\designdoc{} \S14).
+  \item \textbf{RHI} --- Vulkan/Metal render-hardware interface, compute kernels, CPU
+  fallback (\designdoc{} \S8).
+  \item \textbf{Brush Engine} --- stamp/procedural dab generation (\designdoc{} \S15).
+  \item \textbf{Selection/Mask Engine} --- float raster masks, vector selections
+  (\designdoc{} \S16).
+  \item \textbf{Text Engine} --- FreeType/HarfBuzz live text layers (\designdoc{} \S17).
+  \item \textbf{Vector Engine} --- Bézier paths, shape rasterization (\designdoc{} \S18).
+  \item \textbf{Tool/Input Router} --- tool state machines (GUI-facing but engine-hosted
+  command surface) (\designdoc{} \S19).
+  \item \textbf{I/O Codecs} --- PNG/JPEG/TIFF/WebP/EXR/RAW/PSD/native, in-process
+  (trusted) or sandboxed (untrusted) (\designdoc{} \S11, \S20).
+  \item \textbf{History} --- command pattern + tile copy-on-write (\designdoc{} \S13).
+  \item \textbf{Metadata} --- EXIF/IPTC/XMP (\designdoc{} \S20).
+  \item \textbf{Crash Recovery} --- dirty-tile journal over the mmap scratch store
+  (\designdoc{} \S21).
+  \item \textbf{Plugin Host} --- C ABI, Python, and WASM plugin tiers (\designdoc{}
+  \S12).
+\end{itemize}
+
+\subsection{Process \& threading model}
+\begin{itemize}[leftmargin=1.4em]
+  \item \texttt{imgstudio} and \texttt{imgcore} share one process for the interactive
+  fast path. Untrusted decoders and third-party native plugins run in one or more
+  \textbf{sandbox host} processes, communicating via shared memory for tile data and a
+  lightweight control channel for commands/results.
+  \item Within the main process, all engine mutation happens on \textbf{engine worker
+  threads} managed by the task scheduler; the \textbf{UI thread never blocks} on engine
+  calls (\designdoc{} \S14). Long-running operations return immediately with a
+  \texttt{img\_future\_t} handle (Section~\ref{sec:api-conventions}).
+  \item Each open document owns one \texttt{img\_context\_t}. Calls against a single
+  context MUST be externally serialized by the caller (typically: only from the UI
+  thread, or through the engine's own command queue); distinct contexts may be operated
+  concurrently from different threads.
+\end{itemize}
+
+\subsection{Repository layout} \label{sec:repo-layout}
+\begin{specbox}[title=Repository layout (informative)]
+\begin{verbatim}
+/imgcore/            C++ engine source (Section 4-7 modules)
+/imgcore/include/     public C ABI headers (img_*.h)
+/imgcore-py/          pybind11 binding
+/imgstudio/           Qt6 GUI application
+/sandbox-host/        out-of-process decoder/plugin host
+/plugins/             first-party plugin examples (C ABI, Python, WASM)
+/tests/               unit, fuzz, integration, regression (Section 10)
+/docs/                this specification and the design-decisions document
+\end{verbatim}
+\end{specbox}

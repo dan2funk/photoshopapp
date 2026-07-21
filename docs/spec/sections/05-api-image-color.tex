@@ -1,0 +1,125 @@
+% ============================================================
+\section{Headless Library API --- Image \& Color}\label{sec:api-image}
+% ============================================================
+
+\subsection{Image / tile buffer} \label{sec:api-image-buffer}
+Implements the tiled, float, linear-light, premultiplied-alpha model of \designdoc{}
+Section~5, including the mask/channel amendment.
+
+\begin{lstlisting}
+typedef enum img_pixel_format {
+  IMG_FORMAT_RGBA_F16, IMG_FORMAT_RGBA_F32,
+  IMG_FORMAT_RGBA_U8,  IMG_FORMAT_RGBA_U16,     // import/export depths only
+  IMG_FORMAT_MASK_F16                           // single-channel, Section 5 amendment
+} img_pixel_format_t;
+
+#define IMG_TILE_SIZE 256   // pixels, square tiles; fixed for ABI v1
+
+typedef struct img_rect { int32_t x, y; uint32_t w, h; } img_rect_t;
+
+IMG_API img_result_t img_image_create(uint32_t w, uint32_t h,
+                                       img_pixel_format_t format,
+                                       img_color_profile_t* profile,
+                                       img_image_t** out_image);
+IMG_API img_result_t img_image_create_from_buffer(uint32_t w, uint32_t h,
+                                                   img_pixel_format_t format,
+                                                   const void* pixels, size_t pixels_size,
+                                                   size_t row_stride,
+                                                   img_image_t** out_image);
+IMG_API void         img_image_release(img_image_t* image);
+
+IMG_API img_result_t img_image_get_size(img_image_t* image,
+                                         uint32_t* out_w, uint32_t* out_h);
+IMG_API img_result_t img_image_get_format(img_image_t* image,
+                                           img_pixel_format_t* out_format);
+
+// Zero-copy tile access. Pointer is valid until the next mutating call on `image`.
+IMG_API img_result_t img_image_lock_tile(img_image_t* image, int32_t tile_x, int32_t tile_y,
+                                          img_lock_mode_t mode, void** out_ptr,
+                                          size_t* out_stride);
+IMG_API img_result_t img_image_unlock_tile(img_image_t* image,
+                                            int32_t tile_x, int32_t tile_y);
+
+// Bulk convenience (copies through the tile cache; not zero-copy).
+IMG_API img_result_t img_image_read_region(img_image_t* image, const img_rect_t* region,
+                                            void* out_buf, size_t buf_size,
+                                            size_t row_stride);
+IMG_API img_result_t img_image_write_region(img_image_t* image, const img_rect_t* region,
+                                             const void* buf, size_t buf_size,
+                                             size_t row_stride);
+
+IMG_API img_result_t img_image_convert_format(img_image_t* image,
+                                               img_pixel_format_t target,
+                                               img_image_t** out_image);
+\end{lstlisting}
+
+\begin{reqbox}
+\reqid{API}{010} \texttt{img\_image\_lock\_tile} MUST NOT copy pixel data; it MUST return
+a pointer directly into the tile cache (or, if the tile is currently paged out, MUST
+first page it in via the mmap scratch store per \designdoc{} \S9, then return the
+resident pointer). This is the zero-copy path required by \designdoc{} \S4.
+\end{reqbox}
+
+\subsection{Color management} \label{sec:api-color}
+\begin{lstlisting}
+IMG_API img_result_t img_color_profile_load(const char* icc_path,
+                                             img_color_profile_t** out_profile);
+IMG_API img_result_t img_color_profile_from_builtin(img_builtin_profile_t builtin,
+                                                     img_color_profile_t** out_profile);
+IMG_API img_result_t img_color_profile_embedded(img_document_t* doc,
+                                                 img_color_profile_t** out_profile);
+IMG_API void         img_color_profile_release(img_color_profile_t* profile);
+
+typedef enum img_builtin_profile {
+  IMG_PROFILE_SRGB, IMG_PROFILE_ADOBE_RGB, IMG_PROFILE_LINEAR_REC2020,
+  IMG_PROFILE_ACESCG, IMG_PROFILE_GRAY_GAMMA22
+} img_builtin_profile_t;
+
+typedef enum img_render_intent {
+  IMG_INTENT_PERCEPTUAL, IMG_INTENT_RELATIVE_COLORIMETRIC,
+  IMG_INTENT_SATURATION, IMG_INTENT_ABSOLUTE_COLORIMETRIC
+} img_render_intent_t;
+
+IMG_API img_result_t img_color_convert_image(img_image_t* src,
+                                              img_color_profile_t* dst_profile,
+                                              img_render_intent_t intent,
+                                              bool black_point_compensation,
+                                              img_image_t** out_image);
+
+// Soft-proofing, design-doc Sec.6 amendment.
+IMG_API img_result_t img_color_softproof_begin(img_context_t* ctx,
+                                                img_color_profile_t* proof_profile,
+                                                img_render_intent_t intent,
+                                                bool simulate_paper_and_ink,
+                                                bool gamut_warning);
+IMG_API img_result_t img_color_softproof_end(img_context_t* ctx);
+
+// Optional OCIO path.
+IMG_API img_result_t img_color_ocio_load_config(const char* ocio_config_path);
+IMG_API img_result_t img_color_ocio_apply(img_image_t* image,
+                                           const char* src_colorspace,
+                                           const char* dst_colorspace,
+                                           img_image_t** out_image);
+\end{lstlisting}
+
+\subsection{Metadata} \label{sec:api-metadata}
+Implements \designdoc{} Section~20 (parse/preserve/edit; libexif + Adobe XMP Toolkit;
+no GPL dependency in the core).
+\begin{lstlisting}
+typedef enum img_metadata_kind { IMG_META_EXIF, IMG_META_IPTC, IMG_META_XMP } img_metadata_kind_t;
+
+IMG_API img_result_t img_metadata_get_string(img_document_t* doc, img_metadata_kind_t kind,
+                                              const char* key,
+                                              char* buf, size_t buf_size, size_t* out_len);
+IMG_API img_result_t img_metadata_set_string(img_document_t* doc, img_metadata_kind_t kind,
+                                              const char* key, const char* value);
+IMG_API img_result_t img_metadata_enumerate(img_document_t* doc, img_metadata_kind_t kind,
+                                             img_metadata_visit_cb visit, void* user_data);
+IMG_API img_result_t img_metadata_get_raw_blob(img_document_t* doc, img_metadata_kind_t kind,
+                                                const uint8_t** out_data, size_t* out_size);
+\end{lstlisting}
+\begin{reqbox}
+\reqid{API}{011} Metadata entries not recognized by \texttt{imgcore} MUST round-trip
+byte-for-byte through \texttt{img\_metadata\_get\_raw\_blob} / save, satisfying the
+lossless-preservation requirement of \designdoc{} Section~20.
+\end{reqbox}

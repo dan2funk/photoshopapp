@@ -1,0 +1,99 @@
+% ============================================================
+% preamble.tex -- shared packages, styles, and macros
+% Included by main.tex before any \input of sections/*.tex
+% ============================================================
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tcolorbox}
+\tcbuselibrary{breakable}
+\usepackage{tikz}
+\usetikzlibrary{shapes.multipart,arrows.meta,positioning,fit,backgrounds}
+
+% ---------- Colors ----------
+\definecolor{accent}{HTML}{2C3E50}
+\definecolor{dec}{HTML}{1565C0}
+\definecolor{decbg}{HTML}{E3F2FD}
+\definecolor{req}{HTML}{B71C1C}
+\definecolor{reqbg}{HTML}{FDECEA}
+\definecolor{mvpc}{HTML}{1B5E20}
+\definecolor{mvpbg}{HTML}{E8F5E9}
+\definecolor{codebg}{HTML}{F5F5F5}
+\definecolor{codekw}{HTML}{1565C0}
+\definecolor{codecm}{HTML}{6A6A6A}
+\definecolor{codestr}{HTML}{2E7D32}
+
+% ---------- Section styling ----------
+\titleformat{\section}{\Large\bfseries\color{accent}}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\color{accent}}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\color{accent}}{\thesubsubsection}{0.6em}{}
+
+% ---------- Header/Footer ----------
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small Formal Software Specification}
+\lhead{\small Open-Source Image Editor}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- Boxes ----------
+\newtcolorbox{specbox}[1][]{
+  colback=decbg, colframe=dec, boxrule=0.8pt, breakable,
+  left=6pt, right=6pt, top=4pt, bottom=4pt,
+  fonttitle=\bfseries, coltitle=white, colbacktitle=dec, #1
+}
+\newtcolorbox{reqbox}[1][]{
+  colback=reqbg, colframe=req, boxrule=0.8pt, breakable,
+  left=6pt, right=6pt, top=4pt, bottom=4pt,
+  title=\textbf{Requirement}, fonttitle=\bfseries, coltitle=white, colbacktitle=req, #1
+}
+\newtcolorbox{mvpbox}[1][]{
+  colback=mvpbg, colframe=mvpc, boxrule=0.8pt, breakable,
+  left=6pt, right=6pt, top=4pt, bottom=4pt,
+  title=\textbf{MVP scope}, fonttitle=\bfseries, coltitle=white, colbacktitle=mvpc, #1
+}
+
+% ---------- Code listings (C ABI headers) ----------
+\lstdefinelanguage{cabi}{
+  morekeywords={typedef,struct,enum,const,extern,void,int,float,double,char,size_t,uint8_t,uint16_t,uint32_t,uint64_t,int32_t,int64_t,bool,true,false,IMG_API},
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]"
+}
+\lstset{
+  language=cabi,
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecm}\itshape,
+  stringstyle=\color{codestr},
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{black!15},
+  framesep=6pt,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  columns=flexible,
+  showstringspaces=false,
+  tabsize=2
+}
+
+% ---------- Requirement ID macro ----------
+% Usage: \reqid{SEC}{NNN} -> [SEC-NNN]
+\newcommand{\reqid}[2]{\texttt{[#1-#2]}}
+
+% ---------- Common cross-doc reference ----------
+\newcommand{\designdoc}{\emph{High-Level Design Decisions (Revision 2)}}

@@ -1,0 +1,57 @@
+% ============================================================
+\section{Introduction}\label{sec:intro}
+% ============================================================
+
+\subsection{Purpose}
+This specification translates the architectural decisions recorded in \designdoc{}
+into an implementable contract: a concrete public API for the headless compute library,
+concrete data and file formats, a concrete GUI/UX design, a test plan, and a phased
+delivery plan. Where the design-decisions document left an implementation detail open
+(e.g.\ exact function signatures, exact error-code values, exact panel layout), this
+document makes the binding choice. Where this document narrows a previously open
+question, that is called out as \textbf{[NARROWED]}.
+
+\subsection{Audience}
+Core-library engineers, GUI engineers, QA engineers, and third-party plugin/binding
+authors. Sections~\ref{sec:api-conventions}--\ref{sec:api-io} are the authoritative
+reference for anyone linking against the library.
+
+\subsection{Relationship to the design-decisions document}
+Every subsystem specified here corresponds to a numbered decision in \designdoc{}. The
+component names introduced in Section~\ref{sec:architecture} (e.g.\ \texttt{imgcore},
+\texttt{imgstudio}) are used consistently throughout this document and are assumed by
+the build layout in Section~\ref{sec:dev-plan}.
+
+\subsection{Requirement keywords}
+This document uses the requirement keywords \textbf{MUST}, \textbf{MUST NOT},
+\textbf{SHOULD}, \textbf{SHOULD NOT}, and \textbf{MAY} as defined in IETF~RFC~2119: MUST
+denotes an absolute requirement; SHOULD denotes a strong recommendation that may be
+deviated from with justification; MAY denotes optional behavior.
+
+\subsection{Requirement identifiers}
+Individual normative requirements are tagged with an identifier of the form
+\reqid{SEC}{NNN}, where \texttt{SEC} is a short section code (e.g.\ \texttt{API},
+\texttt{FMT}, \texttt{GUI}, \texttt{TST}) and \texttt{NNN} is a three-digit sequence
+number. Identifiers are stable across document revisions and are the unit referenced by
+the test plan (Section~\ref{sec:testing}) and by issue tracking.
+
+\subsection{Naming conventions used throughout}
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Library name:} \texttt{imgcore} --- the headless C++ engine, exposed via
+  a C ABI, per \designdoc{} Sections~3--4.
+  \item \textbf{Application name:} \texttt{imgstudio} --- the Qt~6 reference GUI, per
+  \designdoc{} Section~5.
+  \item \textbf{Symbol prefix:} all public C-ABI symbols are prefixed \texttt{img\_};
+  all public types are suffixed \texttt{\_t}; all enum constants are prefixed
+  \texttt{IMG\_}.
+  \item \textbf{Handles} are opaque pointers to incomplete types (e.g.\
+  \texttt{img\_document\_t*}); callers MUST NOT dereference them.
+\end{itemize}
+
+\subsection{Document map}
+Section~\ref{sec:architecture} fixes the component decomposition. Sections
+\ref{sec:api-conventions}--\ref{sec:api-io} specify the public C ABI in full.
+Section~\ref{sec:formats} specifies on-disk and in-memory data formats.
+Section~\ref{sec:gui} specifies the GUI/UX design. Section~\ref{sec:testing} specifies
+the test plan. Section~\ref{sec:dev-plan} specifies the phased delivery plan and the
+MVP definition. Section~\ref{sec:appendix} contains the error-code table and glossary.
